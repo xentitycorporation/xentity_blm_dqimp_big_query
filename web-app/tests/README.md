@@ -33,6 +33,8 @@ Pro's Python environment**, not the repo's `.venv` (which has no `arcgis`).
    nothing. Use the list for your Pro version below. For any other version, resolve a new one
    first, with the environment's existing versions locked:
    `pip install --dry-run --ignore-installed --only-binary=:all: --platform win_amd64 --python-version <X.Y> --target tmp <packages> <existing pins>`.
+   Take the existing pins from `conda list`, not `pip list`: pip cannot see some of Pro's
+   packages (on Pro 3.8 it does not list `pyarrow`), and any package left unpinned gets replaced.
 
    **ArcGIS Pro 3.5.x** (Python 3.11, protobuf 4.21) — resolved 2026-10-09:
 
@@ -47,6 +49,14 @@ Pro's Python environment**, not the repo's `.venv` (which has no `arcgis`).
 
    ```
    conda run -n arcpro_clone python -m pip install --no-deps google-cloud-bigquery==3.45.2 google-cloud-core==2.7.0 google-api-core==2.30.3 google-auth==2.58.0 google-resumable-media==2.10.2 googleapis-common-protos==1.75.0 grpcio==1.84.0 grpcio-status==1.71.2 proto-plus==1.28.2 pyasn1==0.6.4 pyasn1-modules==0.4.2 db-dtypes==1.7.1
+   ```
+
+   **ArcGIS Pro 3.8.x** (Python 3.13, protobuf 6.33, pyarrow 23.0) — resolved and checked
+   2026-11-30 on Pro 3.8.1. `google-api-core` now also needs `opentelemetry-api` and protobuf
+   6.33.5 or later. Pro 3.8 already ships `google-crc32c`.
+
+   ```
+   conda run -n arcpro_clone python -m pip install --no-deps google-cloud-bigquery==3.47.0 google-cloud-core==2.8.0 google-api-core==2.44.0 google-auth==2.63.1 google-resumable-media==2.11.0 googleapis-common-protos==1.76.0 grpcio==1.86.0 grpcio-status==1.86.0 proto-plus==1.29.0 pyasn1==0.6.5 pyasn1-modules==0.4.2 db-dtypes==1.9.0 opentelemetry-api==1.45.2
    ```
 
 3. Check both import:
