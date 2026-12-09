@@ -109,19 +109,55 @@ function Invoke-Logged {
 switch ($Step) {
     'preflight' {
         $fails = 0
+        $script:note = ''
         function Check([string]$Label, [scriptblock]$Test) {
             $ok = $false
+            $script:note = ''
             try { $ok = [bool](& $Test) } catch { $ok = $false }
             $line = if ($ok) { "  PASS  $Label" } else { "  FAIL  $Label" }
             $line | Tee-Object -FilePath $log -Append | Out-Host
+            if (-not $ok -and $script:note) { "        $($script:note)" | Tee-Object -FilePath $log -Append | Out-Host }
             if (-not $ok) { $script:fails++ }
+            $script:lastOk = $ok
+        }
+        function Test-Cloud([string]$Exe, [string[]]$Arguments, [int]$Seconds = 60) {
+            # Runs a Google Cloud command with a time limit. When the sign-in has expired, gsutil does
+            # not fail: it prints "Reauthentication required." and waits for a password that nobody
+            # can type here, so without a limit preflight never finishes.
+            $out = [IO.Path]::GetTempFileName(); $err = [IO.Path]::GetTempFileName()
+            try {
+                $cmd = (Get-Command "$Exe.cmd", $Exe -CommandType Application -ErrorAction SilentlyContinue |
+                    Select-Object -First 1).Source
+                if (-not $cmd) { $script:note = "$Exe not found on PATH"; return $false }
+                $p = Start-Process -FilePath $cmd -ArgumentList $Arguments -NoNewWindow -PassThru `
+                    -RedirectStandardOutput $out -RedirectStandardError $err
+                $null = $p.Handle   # keeps ExitCode readable once the process has ended
+                if (-not $p.WaitForExit($Seconds * 1000)) {
+                    taskkill /T /F /PID $p.Id 2>$null | Out-Null
+                    $first = Get-Content $err -ErrorAction SilentlyContinue | Where-Object { $_.Trim() } | Select-Object -First 1
+                    $script:note = "no answer after $Seconds s, stopped" + $(if ($first) { " (it said: $first)" } else { '' })
+                    return $false
+                }
+                if ($p.ExitCode -ne 0) {
+                    $script:note = Get-Content $err -ErrorAction SilentlyContinue | Where-Object { $_.Trim() } | Select-Object -First 1
+                }
+                return ($p.ExitCode -eq 0)
+            } finally { Remove-Item $out, $err -ErrorAction SilentlyContinue }
         }
         Check "conda env '$($cfg.conda_env)' active ($py)" { $true }
         Check 'ogr2ogr has the Parquet driver' { (ogr2ogr --formats 2>$null | Select-String 'Parquet') }
         Check 'python can import fiona' { python -c "import fiona" 2>$null; $LASTEXITCODE -eq 0 }
-        Check 'gcloud is signed in' { gcloud auth print-access-token --quiet 2>$null | Out-Null; $LASTEXITCODE -eq 0 }
-        Check 'bq can list the dataset' { bq ls --max_results=1 'xentity-sandbox-huy:blm_seta_dqimp' 2>$null | Out-Null; $LASTEXITCODE -eq 0 }
-        Check 'gsutil can list the bucket' { gsutil ls 'gs://sandbox-blm-seta-dqimp-qaqc/' 2>$null | Out-Null; $LASTEXITCODE -eq 0 }
+        Check 'gcloud is signed in' { Test-Cloud 'gcloud' @('auth', 'print-access-token', '--quiet') }
+        if ($script:lastOk) {
+            Check 'bq can list the dataset' { Test-Cloud 'bq' @('ls', '--max_results=1', 'xentity-sandbox-huy:blm_seta_dqimp') }
+            Check 'gsutil can list the bucket' { Test-Cloud 'gsutil' @('ls', 'gs://sandbox-blm-seta-dqimp-qaqc/') }
+        } else {
+            # bq and gsutil use the same sign-in; gsutil would only wait for a password.
+            '  FAIL  bq and gsutil not tried: gcloud is not signed in' | Tee-Object -FilePath $log -Append | Out-Host
+            "  ACTION  run 'gcloud auth login' in a terminal (it opens a browser), then run preflight again" |
+                Tee-Object -FilePath $log -Append | Out-Host
+            $fails++
+        }
         Check "shared MLRS folder reachable" { Test-Path $cfg.mlrs_drop }
         Check "shared NLSDB folder reachable" { Test-Path $cfg.nlsdb_drop }
         Check "data folder exists ($($cfg.data_root))" { Test-Path $cfg.data_root }

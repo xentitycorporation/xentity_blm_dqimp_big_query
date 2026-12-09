@@ -474,6 +474,9 @@ the branch shows in the status bar.
 **What `run_build.ps1` adds to the manual steps**
 - `-Step preflight` checks the conda env, ogr2ogr's Parquet driver, the gcloud / bq / gsutil sign-in, the
   shared folders and free disk space (about 84 GB per delivery once unpacked; it requires 120 GB).
+  If `gcloud` is not signed in, it does not try `bq` or `gsutil` and says to run `gcloud auth login`:
+  with an expired sign-in, `gsutil` waits for a password it never gets ("Reauthentication required.")
+  instead of failing. Each sign-in check also stops after 60 seconds and logs the tool's first error line.
 - `-Step fetch` replaces Steps 1–2. It pairs each MLRS Full zip with its MC zip (same date, or up to 3 days
   later) and the nearest NLSDB zip (within 10 days), picks the oldest delivery newer than the newest
   `blm_case_<date>` table, and copies it to `<data_root>\<Month>_<Year>\`. A second delivery in the same
