@@ -120,14 +120,6 @@
         "type": "TIMESTAMP"
     },
     {
-        "name": "CreatedBy",
-        "type": "STRING"
-    },
-    {
-        "name": "ModifiedBy",
-        "type": "STRING"
-    },
-    {
         "name": "Shape_Length",
         "type": "FLOAT64"
     },

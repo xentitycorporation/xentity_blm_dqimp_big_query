@@ -158,5 +158,9 @@
     {
         "name": "PRIORITY",
         "type": "STRING"
+    },
+    {
+        "name": "IS_INACTIVE",
+        "type": "STRING"
     }
 ]
