@@ -36,7 +36,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File ./run_build.ps1 -Step <step> [-Dat
 - The schema files are in `../schemas/`, outside this folder.
 
 Exit codes: 0 OK · 1 error · 2 layout change · 3 nothing new · 4 disk space · 5 needs a person ·
-6 verify flags.
+6 verify flags · 7 loaded rows differ from the delivered files.
 
 ## The steps
 
@@ -100,8 +100,17 @@ path for the report.
   limit, timeout), re-run the full load once; it is safe to repeat. Otherwise stop and report.
 
 ### 6. Verify — `-Step verify -Date <d>`
-- Writes `verify_<d>.md` in the month folder. Exit 0: no flags. Exit 6: flags.
-- For each flag, find out what changed with small read-only queries, e.g. which codes are new in
+- Writes `verify_<d>.md` in the month folder. Exit 0: no flags. Exit 6: flags. Exit 7: mismatch.
+- It first compares every table's loaded rows with the rows delivered (the extracted `.load` files,
+  Full + MC, and the two Parquet files in the month folder). It counts about 70 GB of files, so it
+  takes a few minutes: run it with `run_in_background`.
+- **Exit 7 — a table does not hold what was delivered. Stop.** The snapshot is not loaded, whatever
+  the load step said. Quote the "Mismatches" section, find each table's lines in the load log, and
+  report. Do not re-run the load or investigate the data further: the person decides what happens
+  next. The report's Result line is `Stopped at step 6: loaded rows differ from the delivered files`.
+- `FLAG: not checked` on the delivered-rows table means the extracted folders or a Parquet file are
+  not in the month folder. Say which, and why if you know; it is not a mismatch.
+- For each other flag, find out what changed with small read-only queries, e.g. which codes are new in
   a lookup table, or which states a row-count drop is in. Always run them as
   `bq query --use_legacy_sql=false --maximum_bytes_billed=10000000000 "<SQL>"`: the build guard
   refuses a query without the cost cap, and any statement that changes data or tables. Select
@@ -153,8 +162,11 @@ What passed; any layout change or wrong-column-count rows, quoted.
 ## Load
 Tables loaded; SKIP lines; any WARNING/ERROR with the BigQuery message; retries.
 
+## Loaded rows vs delivered files
+"All 26 tables match the delivered files" — or the MISMATCH and not-checked rows, quoted.
+
 ## Comparison with <prior>
-(paste verify_<d>.md tables)
+(paste verify_<d>.md row-count, blm_case and NLSDB tables)
 
 ### What the flags show
 For each flag: what changed, the evidence (counts, values), and the query used.

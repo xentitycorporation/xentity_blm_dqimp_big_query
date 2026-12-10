@@ -1,8 +1,15 @@
 """
-verify_snapshot.py — Step 5 of the monthly build: compare a newly loaded snapshot with the
-previous one and write the result as Markdown.
+verify_snapshot.py — Step 5 of the monthly build: check a newly loaded snapshot against the files
+BLM delivered, compare it with the previous one, and write the result as Markdown.
 
-For the 24 MLRS tables and the two NLSDB tables it reports, against the prior snapshot:
+First, for every table, the rows loaded in BigQuery against the rows delivered:
+  - MLRS: the lines of the extracted .load files in the month folder (Full + MC, all states);
+  - NLSDB: the row counts stored in Case_<date>.parquet and CaseLands_<date>.parquet.
+MISMATCH means a table does not hold what was delivered: the load is incomplete or doubled. It is
+not a prompt to look; the snapshot must not be reported as loaded. If the extracted files or the
+Parquet files are no longer in the month folder, that table is marked FLAG: not checked.
+
+Then, for the 24 MLRS tables and the two NLSDB tables, against the prior snapshot:
   - row counts and the change (from BigQuery's table metadata, which scans no data);
   - tables that are missing or empty;
   - real cases in blm_case (Status and Bond record types excluded) and the latest
@@ -15,10 +22,13 @@ by FLAG_PCT percent or more, real cases going down, or latest dates older than t
 snapshot's. A flag is a prompt to look, not a finding.
 
 Usage (run with the dev conda env, usually through run_build.ps1 -Step verify):
-  python verify_snapshot.py --date 20261115                  # prior = the latest loaded before it
+  python verify_snapshot.py --date 20261115 --month-folder <month folder>   # prior = the latest loaded before it
   python verify_snapshot.py --date 20261115 --prior 20261101 --out <month folder>\\verify_20261115.md
+The month folder defaults to the folder of --out. Without either, the delivered-rows check is skipped
+(and flagged).
 
-Exit codes: 0 = no flags, 1 = error, 6 = written, with flags.
+Exit codes: 0 = no flags, 1 = error, 6 = written, with flags, 7 = written, with a MISMATCH between
+the rows loaded and the rows delivered (takes priority over 6).
 """
 
 import argparse
@@ -30,6 +40,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 PROJECT = 'xentity-sandbox-huy'
@@ -71,6 +82,55 @@ def bq_query(sql):
     return json.loads(out[out.index('['):]) if '[' in out else []
 
 
+LOAD_RX = re.compile(r'^(?:CR_FULL|MC)_(.+)_([A-Z]{2})\.load$', re.IGNORECASE)
+
+
+def count_lines(path):
+    """Rows in one .load file: newline count, plus a last row without a newline."""
+    n, last = 0, b''
+    with open(path, 'rb') as f:
+        for chunk in iter(lambda: f.read(1 << 24), b''):
+            n += chunk.count(b'\n')
+            last = chunk[-1:]
+    return n + (1 if last and last != b'\n' else 0)
+
+
+def delivered_rows(month_folder, date):
+    """Rows BLM delivered per table, from the extracted .load files and the Parquet files.
+    Returns ({table: rows}, {table: reason not checked})."""
+    rows, missing = {}, {}
+    for kind in ('Full', 'MC'):
+        dirs = [d for d in glob.glob(os.path.join(month_folder, f'*_MLRS_{kind}')) if os.path.isdir(d)]
+        if len(dirs) != 1:
+            missing[f'MLRS {kind}'] = (f'{len(dirs)} *_MLRS_{kind} folders in the month folder' if dirs
+                                       else f'no extracted *_MLRS_{kind} folder in the month folder')
+            continue
+        files = glob.glob(os.path.join(dirs[0], '*', '*.load'))
+        if not files:
+            missing[f'MLRS {kind}'] = f'no .load files under {os.path.basename(dirs[0])}'
+            continue
+        print(f'Counting rows in {len(files)} {kind} .load files ...', flush=True)
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            for path, n in zip(files, pool.map(count_lines, files)):
+                m = LOAD_RX.match(os.path.basename(path))
+                if m:
+                    t = m.group(1).lower()
+                    rows[t] = rows.get(t, 0) + n
+    try:
+        import pyarrow.parquet as pq
+    except ImportError:
+        pq = None
+    for t, name in (('nlsdb_case', f'Case_{date}.parquet'), ('nlsdb_case_land', f'CaseLands_{date}.parquet')):
+        p = os.path.join(month_folder, name)
+        if pq is None:
+            missing[t] = 'pyarrow is not installed in this env'
+        elif not os.path.exists(p):
+            missing[t] = f'{name} is not in the month folder'
+        else:
+            rows[t] = pq.ParquetFile(p).metadata.num_rows
+    return rows, missing
+
+
 def fmt(n):
     return '—' if n is None else f'{int(n):,}'
 
@@ -86,7 +146,10 @@ def main():
     ap.add_argument('--date', required=True, help='snapshot to check, YYYYMMDD')
     ap.add_argument('--prior', help='snapshot to compare with (default: the latest loaded before --date)')
     ap.add_argument('--out', help='Markdown file to write (also printed)')
+    ap.add_argument('--month-folder', help='folder holding the extracted .load files and the Parquet files '
+                                           '(default: the folder of --out)')
     args = ap.parse_args()
+    month_folder = args.month_folder or (os.path.dirname(os.path.abspath(args.out)) if args.out else None)
     if not re.fullmatch(r'\d{8}', args.date) or (args.prior and not re.fullmatch(r'\d{8}', args.prior)):
         print('ERROR: dates must be YYYYMMDD')
         return 1
@@ -103,14 +166,43 @@ def main():
         print('ERROR: no earlier snapshot to compare with; pass --prior')
         return 1
 
-    flags = []
+    flags, mismatches = [], []
+    tables = mlrs_tables() + ['nlsdb_case', 'nlsdb_case_land']
     lines = [f'# Snapshot check: {args.date} compared with {prior}', '',
              f'Dataset `{PROJECT}.{DATASET}`. Row counts come from BigQuery table metadata. '
              f'FLAG = worth a look (missing, empty, moved by {FLAG_PCT:g}% or more, or dates going backwards); '
-             f'it is not a finding.', '',
-             '## Row counts', '',
+             f'it is not a finding. MISMATCH = the table does not hold the rows that were delivered.', '',
+             '## Loaded rows vs delivered files', '']
+
+    # --- every table against what was delivered ---
+    if month_folder and os.path.isdir(month_folder):
+        delivered, not_checked = delivered_rows(month_folder, args.date)
+        lines += [f'Delivered rows: lines of the extracted `.load` files (Full + MC, all states) and the Parquet '
+                  f'row counts, in `{month_folder}`.', '',
+                  '| Table | Delivered | Loaded | Difference | |', '|---|---:|---:|---:|---|']
+        for t in tables:
+            loaded_n = counts.get(f'{t}_{args.date}')
+            if t.startswith('nlsdb_'):
+                why = not_checked.get(t)
+            else:
+                why = '; '.join(v for k, v in not_checked.items() if k.startswith('MLRS')) or None
+            if why:
+                flags.append(f'{t}: delivered rows not checked ({why})')
+                lines.append(f'| {t} | — | {fmt(loaded_n)} | — | FLAG: not checked ({why}) |')
+                continue
+            deliv_n = delivered.get(t, 0)   # an MLRS table with no rows in any state has no .load lines
+            diff = (loaded_n or 0) - deliv_n
+            status = '' if loaded_n is not None and diff == 0 else 'MISMATCH'
+            if status:
+                mismatches.append(f'{t}: loaded {fmt(loaded_n)}, delivered {deliv_n:,} ({diff:+,})')
+            lines.append(f'| {t} | {deliv_n:,} | {fmt(loaded_n)} | {diff:+,} | {status} |')
+    else:
+        flags.append('delivered rows not checked (no month folder: pass --month-folder or --out)')
+        lines.append('Not checked: no month folder was given (`--month-folder` or `--out`).')
+
+    lines += ['', '## Row counts', '',
              f'| Table | {prior} | {args.date} | Change | % | |', '|---|---:|---:|---:|---:|---|']
-    for t in mlrs_tables() + ['nlsdb_case', 'nlsdb_case_land']:
+    for t in tables:
         old, new = counts.get(f'{t}_{prior}'), counts.get(f'{t}_{args.date}')
         p = pct(new, old)
         flag = ''
@@ -167,6 +259,8 @@ def main():
                 flags.append(f'{t} latest {lab}: older than prior ({n} vs {o})')
             lines.append(f'| {t} latest {lab} | {o} | {n} | {f} |')
 
+    lines += ['', '## Mismatches (loaded rows vs delivered)', '']
+    lines += [f'- {m}' for m in mismatches] if mismatches else ['None.']
     lines += ['', '## Flags', '']
     lines += [f'- {f}' for f in flags] if flags else ['None.']
     text = '\n'.join(lines) + '\n'
@@ -175,7 +269,7 @@ def main():
         with open(args.out, 'w', encoding='utf-8') as f:
             f.write(text)
         print(f'Written to {args.out}')
-    return 6 if flags else 0
+    return 7 if mismatches else (6 if flags else 0)
 
 
 if __name__ == '__main__':
