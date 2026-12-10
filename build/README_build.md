@@ -485,11 +485,12 @@ the branch shows in the status bar.
   not the zip label. It stops (exit 5) for anything a person should look at: a missing state, an NLSDB
   zip dated before the MLRS zip, or a snapshot already in BigQuery.
 - `-Step prepare` and `-Step load` run the two scripts with `-CheckOnly` available, in the month folder.
-- `-Step verify` runs Step 5 against the previous snapshot and writes `verify_<date>.md`.
+- `-Step verify` runs Step 5: it checks every table's loaded rows against the delivered files, compares the
+  snapshot with the previous one, and writes `verify_<date>.md` (a few minutes: it counts ~70 GB of files).
 - Every step writes a log: `<month folder>\build_logs\` (preflight and fetch: `<data_root>\_build_logs\`).
 
 Exit codes: 0 OK · 1 error · 2 layout change · 3 nothing new to fetch · 4 disk space · 5 needs a person ·
-6 verify flags.
+6 verify flags · 7 loaded rows differ from the delivered files (verify).
 
 **What the agent will not do on its own** (it stops and asks): change a schema file or a script, edit a
 delivered `.load` file (embedded pipes), rebuild a snapshot that is already loaded, delete anything in GCS or
@@ -890,7 +891,20 @@ The NLSDB layout folder is found beside the MLRS schema folder (`schemas\nlsdb_s
 
 ### Step 5 — Verify in BigQuery
 
-Run these in the BigQuery console (or `bq query`) to confirm the load completed:
+`run_build.ps1 -Step verify` (`verify_snapshot.py`) does this step and writes `verify_<date>.md` in the month
+folder. **First it checks every table against what was delivered** (December 2026 change): the rows loaded,
+from BigQuery's table metadata, against the lines of the extracted `.load` files (Full + MC, all states) and
+the row counts stored in `Case_<date>.parquet` / `CaseLands_<date>.parquet`. Any difference is a `MISMATCH`
+and exit 7: the table does not hold what BLM delivered, so the snapshot is not loaded, even if every load
+step printed OK. The check reads the month folder, so **keep the extracted `*_MLRS_Full` / `*_MLRS_MC`
+folders and the Parquet files until verify has run**; without them the table is marked `FLAG: not checked`.
+Then it compares the snapshot with the previous one (row counts, real cases, latest dates). By hand:
+
+```powershell
+python "$build\verify_snapshot.py" --date 20261206 --out "D:\Xentity\BLM\DQIMP\Data\December_2026\verify_20261206.md"
+```
+
+The queries below are the same checks, to run in the BigQuery console (or `bq query`):
 
 ```sql
 -- Quick row count check across key tables — replace 20260607 with the actual snapshot date
@@ -1142,14 +1156,9 @@ types as a second layer of defence, but the folder location is the first.
 
 ## Future Iteration Ideas
 
-Still open:
+None open.
 
-- **Row counts against the delivered files:** `verify_snapshot.py` compares each table with the
-  previous snapshot, not with what BLM delivered. Counting the rows of each table's `.load` files
-  (Full + MC) and the Parquet files, and comparing them with the loaded tables, would prove each load
-  complete. `--max_bad_records=0` already makes a load fail rather than drop rows, so this is a second
-  check. Done by hand for 20261206: every table matched.
-
-Done (November 2026): a single entry point (`run_build.ps1`, the VS Code tasks and the build agent);
-the already-loaded check (`fetch_delivery.py` stops with exit 5, and a rebuild needs `-AllowRebuild`);
-and the MC no-match handling (`SKIP` lines; see Known Issues).
+Done: a single entry point (`run_build.ps1`, the VS Code tasks and the build agent); the already-loaded
+check (`fetch_delivery.py` stops with exit 5, and a rebuild needs `-AllowRebuild`); and the MC no-match
+handling (`SKIP` lines; see Known Issues), all November 2026. Row counts against the delivered files
+(`verify_snapshot.py`, exit 7 on a mismatch), December 2026.

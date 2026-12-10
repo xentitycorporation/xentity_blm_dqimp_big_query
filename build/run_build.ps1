@@ -12,7 +12,7 @@ folder; it does not replace them.
 Each step activates the conda env from the config, writes its full output to a log file
 (printed at the start), and exits with the underlying script's exit code:
   0 OK · 1 error · 2 layout change (prepare/load) · 3 nothing new (fetch) · 4 disk space (fetch)
-  5 needs a person (fetch) · 6 flags to look at (verify)
+  5 needs a person (fetch) · 6 flags to look at (verify) · 7 loaded rows differ from the delivered files (verify)
 
 Machine paths come from monthly_build.local.json beside this script (copy
 monthly_build.example.json). The month folder for -Date is found from the delivery_<date>.json
@@ -200,6 +200,7 @@ switch ($Step) {
     }
     'verify' {
         $out = Join-Path $folder "verify_$Date.md"
-        exit (Invoke-Logged -Exe $py -Arguments @('-u', (Join-Path $BuildDir 'verify_snapshot.py'), '--date', $Date, '--out', $out))
+        exit (Invoke-Logged -Exe $py -Arguments @('-u', (Join-Path $BuildDir 'verify_snapshot.py'), '--date', $Date,
+                                                  '--out', $out, '--month-folder', $folder))
     }
 }
