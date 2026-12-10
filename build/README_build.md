@@ -277,7 +277,7 @@ blm_case growth Oct→Nov was ~100 cases/day vs ~330/day surrounding periods (BQ
 the same underlying NLSDB state — do not compare them in trend analyses.
 
 **Feb 2026 — root cause and DQ policy.** The Feb 23 gpkg on disk
-(`E:\Xentity\BLM\NLSDB_Public_Extract\Extracts\nlsdb_public_extract_02232026.gpkg`, 10 GB)
+(`D:\Xentity\BLM\NLSDB_Public_Extract\Extracts\nlsdb_public_extract_02232026.gpkg`, 10 GB)
 contains **only one layer, `case`** — no `case_lands`. The Case_Lands endpoint was never
 pulled (the extract had persistent Land Tenure batch failures on Feb 23 the user couldn't
 resolve; per-endpoint gpkgs were not preserved). The gpkg was then converted to GDB via
@@ -355,7 +355,7 @@ them — do not keep or edit master copies anywhere else.
 `README_Public_Extract_build.md`. It runs BEFORE the scripts here and produces the GDB they
 consume. That document is authoritative for the upstream half; `MLRS_Database_Quality_Checks.md`
 §6.3 holds the supporting audit and deficit math. The original author's README at
-`E:\Xentity\BLM\NLSDB_Public_Extract\README.md` is superseded and retained for provenance only.
+`D:\Xentity\BLM\NLSDB_Public_Extract\README.md` is superseded and retained for provenance only.
 
 ### Active Scripts (use these going forward)
 
@@ -399,7 +399,7 @@ against the scripts 2026-08-10.
 |---|---|---|
 | `extract_feature_service.py` | Async paginated pulls from per-case-type Esri REST endpoints → per-endpoint gpkgs. Settings: `max_records=1800`, `max_concurrent=7`, 120s timeout | **5 of 6 URLs commented out as committed** (§3b); Land Transfer URL absent entirely (DQIMP §6.3.5); warns only at <90% retrieval; failed batches silently dropped after 3 attempts (2s then 4s backoff — *not* 2s/4s/6s as DQIMP §6.3.10 §B states); no offset-level retry or checkpointing; **requires `pyogrio`** (passes `engine="pyogrio"` to `to_file()`); writes every per-endpoint layer as `case_lands` regardless of endpoint — the layer name is meaningless, do not use it to identify content |
 | `merge_public_extract.ipynb` (was `dev.ipynb`) | 3 cells: Path A parquet merge, Path B direct-gpkg merge, and a gpkg↔GDB QA comparison | Folder path and output filename hardcoded per month (Path A's cell still writes a `12082025` filename while reading a `02232026` folder); Land Transfer file missing from both file lists. **Merge path decided 2026-08-10: use the Parquet merge (cell 1, ~2 min).** The direct gpkg merge (cell 2, ~1 hr and ~32 GB RAM) is retained as an emergency fallback for when ogr2ogr is unavailable — it is pure GeoPandas and needs no GDAL command line, which is exactly the Feb 2026 failure. Using it makes the month a documented deviation |
-| `README.md` (at `E:\Xentity\BLM\NLSDB_Public_Extract\`) | Original author's 8-step instructions — **superseded** by `README_Public_Extract_build.md` | Retained for provenance only. Documents both paths; states 1900 records/batch (actual: 1800); PATH-workaround for the fragile ogr2ogr install (02/27/2026) — needing that workaround is what forced the Feb 2026 ArcPro fallback |
+| `README.md` (at `D:\Xentity\BLM\NLSDB_Public_Extract\`) | Original author's 8-step instructions — **superseded** by `README_Public_Extract_build.md` | Retained for provenance only. Documents both paths; states 1900 records/batch (actual: 1800); PATH-workaround for the fragile ogr2ogr install (02/27/2026) — needing that workaround is what forced the Feb 2026 ArcPro fallback |
 | ArcPro Export Features (manual GUI) | gpkg → File Geodatabase conversion — **fallback only** | Introduces `OBJECTID_1`, `nlsdb_Shape`, `Shape_Length`, `Shape_Area`. Manual `Shape → nlsdb_Shape` rename required. Prefer `ogr2ogr -f OpenFileGDB`, naming the source layer explicitly and using `-nln case` (DQIMP §6.3.10 §C3) |
 
 ### Reference / Historical Scripts (do not use for new snapshots)
@@ -596,55 +596,45 @@ the dev env. See Known Issues for background on why this matters.
 
 ---
 
-### Step 1 — Create the month folder and copy the scripts into it
+### Step 1 — Create the month folder
 
 Each month gets its own folder holding that month's data. **Month folders live outside this
-repo**, under `E:\Xentity\BLM\DQIMP\Data\<Month_Year>\`, because they hold multi-GB zips,
+repo**, under `D:\Xentity\BLM\DQIMP\Data\<Month_Year>\`, because they hold multi-GB zips,
 GDBs, Parquet files and run logs. **Never create one inside the repo working tree** — this repo
 is public, and the data is live BLM case data. The same reasoning applies to `Query_Results\`.
 
-Create the folder, then copy the two scripts into it from the repo:
+The fetch step (`run_build.ps1 -Step fetch`) creates the folder and copies the zips into it (Steps 1–2).
+By hand:
 
 ```powershell
-# Create the month folder (change September_2026 to match the current month)
-mkdir "E:\Xentity\BLM\DQIMP\Data\September_2026"
+# Create the month folder (change December_2026 to match the current month)
+mkdir "D:\Xentity\BLM\DQIMP\Data\December_2026"
 
-# Copy the two scripts in from the repo
-copy "E:\Xentity\BLM\BLM_DQIMP_GitRepo\xentity_blm_dqimp_big_query\build\prepare_snapshot.py" `
-     "E:\Xentity\BLM\DQIMP\Data\September_2026\"
-
-copy "E:\Xentity\BLM\BLM_DQIMP_GitRepo\xentity_blm_dqimp_big_query\build\BLM_DQIMP_OneStop_param_v4.ps1" `
-     "E:\Xentity\BLM\DQIMP\Data\September_2026\"
+# The scripts run from the repo, in the month folder: keep this variable for Steps 3 and 4
+$build = "D:\Xentity\BLM\BLM_DQIMP_GitRepo\xentity_blm_dqimp_big_query\build"
 ```
 
-> **The master copies of both scripts live in this repo, in `build/`.** Copy them into each new
-> month folder — never edit the copies in a month folder, and never treat a month-folder copy as
-> the source. Fixes go into the repo and flow outward.
-
-> **Set `BLM_DQIMP_SCHEMA_DIR` once per machine.** Scripts running from a month folder have no
-> repo above them, so they cannot find `schemas/mlrs_export_schemas` by walking up. Point the
-> variable at the repo clone so month runs and repo runs read the identical schema files:
->
-> ```powershell
-> [Environment]::SetEnvironmentVariable('BLM_DQIMP_SCHEMA_DIR', 'E:\Xentity\BLM\BLM_DQIMP_GitRepo\xentity_blm_dqimp_big_query\schemas\mlrs_export_schemas', 'User')
-> ```
->
-> Open a new terminal afterwards. Alternatively pass `--schema-dir` / `-SchemaDir` on every run.
-> If neither is set, the scripts stop and list what they searched — they never silently guess.
+> **Run the scripts from the repo's `build\` folder, never from copies** (December 2026 change).
+> `run_build.ps1` does this: it runs them in place, with the month folder as the working
+> directory, so every month uses the committed scripts and finds `schemas\` beside `build\`.
+> Month folders up to November 2026 hold copies of the scripts; those are snapshots in
+> time, not sources. If you ever do run a copy outside the repo, it cannot find
+> `schemas\mlrs_export_schemas` by walking up: pass `--schema-dir` / `-SchemaDir`, or set
+> `BLM_DQIMP_SCHEMA_DIR` (see "Schema resolution"). If none is set, the scripts stop and list
+> what they searched — they never silently guess.
 
 ---
 
 ### Step 2 — Place incoming BLM zip files into the month folder
 
-BLM delivers three zip files each month. Copy them into the month folder:
+BLM delivers three zip files each month, uploaded to the shared drive (`mlrs_drop` and `nlsdb_drop` in
+`monthly_build.local.json`). The fetch step copies them into the month folder; by hand, copy them there:
 
 ```
-E:\Xentity\BLM\DQIMP\Data\September_2026\
-  2026-09-06_MLRS_Full.zip      ← MLRS Full extract from BLM
-  2026-09-06_MLRS_MC.zip        ← MLRS Mining Claims extract from BLM
-  2026-09-08_NLSDB.gdb.zip      ← NLSDB File Geodatabase from BLM
-  prepare_snapshot.py            ← copied from the repo in Step 1
-  BLM_DQIMP_OneStop_param_v4.ps1 ← copied from the repo in Step 1
+D:\Xentity\BLM\DQIMP\Data\December_2026\
+  2026-12-06_MLRS_Full.zip      ← MLRS Full extract from BLM
+  2026-12-06_MLRS_MC.zip        ← MLRS Mining Claims extract from BLM
+  2026-12-08_NLSDB.gdb.zip      ← NLSDB File Geodatabase from BLM
 ```
 
 Zip file naming conventions from BLM:
@@ -671,7 +661,7 @@ Zip file naming conventions from BLM:
 Verify the three zips are present before continuing:
 
 ```powershell
-cd "E:\Xentity\BLM\DQIMP\Data\September_2026"
+cd "D:\Xentity\BLM\DQIMP\Data\December_2026"
 ls *.zip
 ```
 
@@ -684,12 +674,14 @@ You should see exactly three `.zip` files.
 > **Ensure `conda activate dev` has been run in this terminal session before continuing.**
 > The dev env's ogr2ogr is required for the NLSDB GDB → Parquet conversion step.
 
-Navigate to the month folder and run the script with no arguments:
+Navigate to the month folder and run the repo's script there (`$build` from Step 1). `--date` is
+optional: without it the date comes from the MLRS Full zip label, so pass it when the label and the
+tar dates differ (Step 2). The fetch step reads the tar dates for you; `run_build.ps1` always passes it.
 
 ```powershell
 conda activate dev
-cd "E:\Xentity\BLM\DQIMP\Data\September_2026"
-python prepare_snapshot.py
+cd "D:\Xentity\BLM\DQIMP\Data\December_2026"
+python "$build\prepare_snapshot.py" --date 20261206
 ```
 
 The script auto-detects the three zip files, unzips them (with correct renaming), and
@@ -708,7 +700,7 @@ Preparation complete for snapshot 20260607.
 All files are in: gs://sandbox-blm-seta-dqimp-qaqc/snapshots/20260607/
 
 Next step — run the BigQuery load:
-  .\BLM_DQIMP_OneStop_param_v4.ps1 -Date 20260607
+  & "D:\...\xentity_blm_dqimp_big_query\build\BLM_DQIMP_OneStop_param_v4.ps1" -Date 20260607
 ============================================================
 ```
 
@@ -776,7 +768,7 @@ all 24 schema JSONs are `STRING`.
 you can pass paths explicitly:
 
 ```powershell
-python prepare_snapshot.py `
+python "$build\prepare_snapshot.py" `
   --full-dir "2026-06-07_MLRS_Full" `
   --mc-dir   "2026-06-07_MLRS_MC" `
   --gdb      "nlsdb_06082026.gdb" `
@@ -823,13 +815,13 @@ printed at the end of Step 3 — copy it from the terminal output. The general f
 **Template:**
 
 ```powershell
-.\BLM_DQIMP_OneStop_param_v4.ps1 -Date <YYYYMMDD>
+& "$build\BLM_DQIMP_OneStop_param_v4.ps1" -Date <YYYYMMDD>
 ```
 
 **June 2026 example (ready to copy-paste):**
 
 ```powershell
-.\BLM_DQIMP_OneStop_param_v4.ps1 -Date 20260607
+& "$build\BLM_DQIMP_OneStop_param_v4.ps1" -Date 20260607
 ```
 
 > **`-Date` is required (July 2026 change).** The script used to default to a hardcoded
@@ -870,7 +862,7 @@ This catches a layout change even if the Parquet files did not come through this
 `prepare_snapshot.py`. To run only these checks and load nothing:
 
 ```powershell
-.\BLM_DQIMP_OneStop_param_v4.ps1 -Date 20260607 -CheckOnly
+& "$build\BLM_DQIMP_OneStop_param_v4.ps1" -Date 20260607 -CheckOnly
 ```
 
 The NLSDB layout folder is found beside the MLRS schema folder (`schemas\nlsdb_schemas\`);
@@ -1067,10 +1059,10 @@ script stops: a layout change" in Step 3).
 | `ogr2ogr` Parquet + GEOS requirement | `prepare_snapshot.py` requires `ogr2ogr` built with both the Arrow/Parquet driver and GEOS (for `-makevalid`). On this machine the only qualifying install is the `dev` conda env (GDAL 3.10, `conda-forge`, with `libgdal-arrow-parquet` and GEOS 3.13 installed). The PostgreSQL-bundled ogr2ogr (GDAL 3.7.1) has Parquet but **no GEOS** — using it silently produces Parquet files with unrepaired geometry that BigQuery will reject. Always run `conda activate dev` before `python prepare_snapshot.py`. |
 | `fiona` on Windows | `fiona.listlayers()` on a File GDB uses the OpenFileGDB driver. This is read-only but sufficient for layer detection. No ESRI license needed. |
 | `bq` pipe delimiter and quoting on Windows | The PS1 uses `bq --% load --field_delimiter="\|" --quote=""` with the PowerShell stop-parsing token `--%` and cmd-style env var expansion `%BQ_SCHEMA%`. `--quote=""` disables CSV quote recognition because BLM `.load` files use no quoting — literal `"` in field values (e.g., case names like `"BIG BALDS" - BALD COUGAR`) must not trigger CSV quoting logic. Without this flag, BQ silently skips rows containing double-quote characters. Do not convert these flags to native PowerShell variable syntax — the pipe character will break. |
-| Embedded pipe `\|` in text fields | BLM's MLRS export occasionally produces `.load` files with a literal pipe character inside a text field (e.g., a company name or address). This creates an extra column that BQ rejects. `prepare_snapshot.py` validates column counts against the schema files before upload and reports the exact file and line number. **Fix:** edit the `.load` file to remove/replace the embedded pipe, re-upload that one file with `gsutil cp`, then run the PS1. See "Fixing embedded pipe errors" in Step 3. **Recurring, not rare:** seen in May 2026, June 2026 and August 2026, every time in `CR_FULL_ACCOUNT_RPT_WY.load`. |
+| Embedded pipe `\|` in text fields | BLM's MLRS export occasionally produces `.load` files with a literal pipe character inside a text field (e.g., a company name or address). This creates an extra column that BQ rejects. `prepare_snapshot.py` validates column counts against the schema files before upload and reports the exact file and line number. **Fix:** edit the `.load` file to remove/replace the embedded pipe, re-upload that one file with `gsutil cp`, then run the PS1. See "Fixing embedded pipe errors" in Step 3. **Recurring, not rare:** seen in May 2026, June 2026 and August 2026, every time in `CR_FULL_ACCOUNT_RPT_WY.load`. None in the 11/1/2026 or 12/6/2026 deliveries. The build agent stops and asks before editing a delivered file. |
 | GCS cleanup is manual (July 2026 change) | The `gsutil -m rm **/*.load` step in the PS1 is commented out on purpose: if the PS1 fails partway and cleanup ran anyway, the staged `.load` files would be gone and recovery would require re-running `prepare_snapshot.py` (2+ hours). Instead, run the cleanup command manually (Step 6) after the Step 5 BQ verification passes. Only the Parquet files (`Case_*.parquet`, `CaseLands_*.parquet`) are kept long-term. |
 | NLSDB invalid polygon geometry | The source GDB contains polygons with geometry errors (duplicate vertices, self-intersecting rings) that fail BigQuery's strict S2 spherical geography validator. Two-layer fix: (1) The `dev` env's ogr2ogr (`-makevalid`, GEOS 3.13) repairs planar invalidity at conversion time — always `conda activate dev` first. (2) `bq load --autodetect` detects GeoParquet metadata and validates `Shape` as GEOGRAPHY on ingest; polygons with crossing edges survive GEOS makevalid but still fail BQ's S2 validator (`Edge N crosses edge M`). The PS1 now bypasses this automatically: it creates a temp external table with `Shape BYTES` (no geography validation), then runs a CTAS with `ST_GEOGFROMWKB(Shape, make_valid => TRUE)` to apply BQ's own spherical repair. No manual intervention needed. |
-| MC wildcard no-match WARNING | If every state's MC `.load` file for a given table is empty, `prepare_snapshot.py` uploads nothing for that table's MC prefix. The PS1's `bq load` (append) then gets `Not found: Uris .../MC_<TABLE>_*.load` and exits with WARNING code 2. This is **expected and benign** — the CR_FULL data still loaded. In June 2026, `ACTION_CASE` and `SUPPLEMENTAL_USE` both triggered this (no MC records exist for those tables). |
+| Tables with no MC rows (`SKIP` lines) | If every state's MC `.load` file for a given table is empty, `prepare_snapshot.py` uploads nothing for that table's MC prefix. Until November 2026 the PS1's append then failed with `Not found: Uris .../MC_<TABLE>_*.load` and a WARNING; it now checks GCS first and prints `SKIP: bq load MC <TABLE> (append) — no MC files in GCS`, so a `WARNING` always means a real failure. `ACTION_CASE` and `SUPPLEMENTAL_USE` have had no MC rows in every 2026 delivery. |
 | NLSDB public extract Status Records | The public Esri API extract includes cases where `CSE_DISP = 'Status Record'` (~5.2M rows, ~49% of raw Case data). Standard BLM GDB snapshots do not include these. As of July 2026, `prepare_snapshot_public_extract.py` **splits** the Case layer: non-Status rows → `Case_<date>.parquet` → `nlsdb_case_<date>`; Status Records → `StatusRecords_<date>.parquet` → `nlsdb_status_records_<date>` (data preserved, kept out of case-level DQ). The split requires the Case layer to have a `CSE_DISP` field — if absent, the script WARNs prominently and loads everything unsplit into `nlsdb_case_<date>` (verify before DQ). CaseLands typically lacks the field and converts unfiltered with a note. **Letting Status Records into `nlsdb_case_*` caused the `nlsdb_case_20251001` incident** — 10.5M rows loaded to BQ. If that happens, remove them in BQ: `DELETE FROM nlsdb_case_YYYYMMDD WHERE CSE_DISP = 'Status Record'` or add `WHERE CSE_DISP != 'Status Record'` to every downstream query. |
 | NLSDB public extract — URL list ships mostly commented out | `extract_feature_service.py` has 5 of its 6 endpoint URLs commented out (frozen in the Feb 2026 Land-Tenure-only retry state). Running it unread pulls Land Tenure only and reports success. **Check the URL list before every run.** Verified 2026-08-10. |
 | NLSDB public extract — GDB Case layer must be named `case` | `prepare_snapshot_public_extract.py` matches the Case layer against `Case_*`, exactly `case`, or `nlsdb_public_extract_*`. A GDB whose Case layer is named `nlsdb_case` — the name the merge notebook gives the *gpkg* layer — causes `sys.exit(1)` with `ERROR: no Case_*/case/nlsdb_public_extract_* layer in GDB`. Use `-nln case` when converting gpkg → GDB, and name the source layer explicitly or ogr2ogr collapses both layers under one name. Longer-term fix: add `or l == 'nlsdb_case'` to the loader's match list. Verified 2026-08-10. |
@@ -1094,12 +1086,18 @@ Two separate trees: **scripts live in the repo, data lives outside it.** They ne
 **1. This repo — the scripts and their schemas (version controlled, public)**
 
 ```
-E:\Xentity\BLM\BLM_DQIMP_GitRepo\
-├── xentity_blm_dqimp_big_query\              ← the clone; open THIS as the VS Code workspace
-│   ├── build\                                ← MASTER copies — copy out, never edit in place
+D:\Xentity\BLM\BLM_DQIMP_GitRepo\
+├── xentity_blm_dqimp_big_query\              ← the clone
+│   ├── build\                                ← the build agent's home: open THIS folder in VS Code to run it
 │   │   ├── README_build.md                   ← this document
-│   │   ├── prepare_snapshot.py
-│   │   ├── BLM_DQIMP_OneStop_param_v4.ps1
+│   │   ├── run_build.ps1                     ← one entry point per step (agent and VS Code tasks)
+│   │   ├── fetch_delivery.py                 ← copies the next delivery from the shared drive
+│   │   ├── prepare_snapshot.py               ← layout checks, extraction, Parquet, GCS upload
+│   │   ├── BLM_DQIMP_OneStop_param_v4.ps1    ← BigQuery loads
+│   │   ├── verify_snapshot.py                ← compares with the previous snapshot
+│   │   ├── monthly_build.example.json        ← copy to monthly_build.local.json (git-ignored)
+│   │   ├── .claude\                          ← agent runbook (skills\monthly-build), guard hook, settings
+│   │   ├── .vscode\tasks.json                ← Build 0–5 tasks
 │   │   └── Public_Extract_Specific\          ← NLSDB public-extract fallback
 │   │       ├── README_Public_Extract_build.md
 │   │       ├── extract_feature_service.py
@@ -1107,28 +1105,32 @@ E:\Xentity\BLM\BLM_DQIMP_GitRepo\
 │   │       ├── prepare_snapshot_public_extract.py
 │   │       └── BLM_DQIMP_OneStop_param_v4_public_extract.ps1
 │   └── schemas\
-│       └── mlrs_export_schemas\              ← 24 JSON schema files for bq load
-│           ├── blm_case_schema.json          ← located automatically at runtime
-│           └── ...
+│       ├── mlrs_export_schemas\              ← 24 JSON schema files for bq load (located automatically)
+│       │   ├── blm_case_schema.json
+│       │   └── ...
+│       └── nlsdb_schemas\                    ← nlsdb_case.json, nlsdb_case_land.json (expected NLSDB layouts)
 └── Query_Results\                            ← query output; SIBLING of the clone, never inside
 ```
 
 **2. Local disk — the monthly data (NOT version controlled, never inside the repo)**
 
 ```
-E:\Xentity\BLM\DQIMP\Data\
-├── September_2026\                           ← one folder per monthly snapshot
-│   ├── prepare_snapshot.py                   ← copied from the repo
-│   ├── BLM_DQIMP_OneStop_param_v4.ps1        ← copied from the repo
-│   ├── 2026-09-06_MLRS_Full.zip              ← from BLM (before unzip)
-│   ├── 2026-09-06_MLRS_MC.zip                ← from BLM (before unzip)
-│   ├── 2026-09-08_NLSDB.gdb.zip              ← from BLM (before unzip)
-│   ├── 2026-09-06_MLRS_Full\                 ← auto-created by prepare_snapshot.py
-│   ├── 2026-09-06_MLRS_MC\                   ← auto-created by prepare_snapshot.py
-│   ├── nlsdb_09082026.gdb\                   ← auto-created by prepare_snapshot.py
-│   ├── Case_20260906.parquet                 ← auto-created, uploaded to GCS
-│   └── Full_Load_Log_09082026.txt            ← run log
-└── August_2026\                              ← prior month (same structure)
+D:\Xentity\BLM\DQIMP\Data\
+├── _build_logs\                              ← preflight and fetch logs, agent audit logs
+├── December_2026\                            ← one folder per monthly snapshot (created by fetch)
+│   ├── 2026-12-06_MLRS_Full.zip              ← from BLM (copied from the shared drive)
+│   ├── 2026-12-06_MLRS_MC.zip                ← from BLM
+│   ├── 2026-12-08_NLSDB.gdb.zip              ← from BLM
+│   ├── delivery_20261206.json                ← written by fetch: zips, tar dates, snapshot date
+│   ├── 2026-12-06_MLRS_Full\                 ← auto-created by prepare_snapshot.py
+│   ├── 2026-12-06_MLRS_MC\                   ← auto-created by prepare_snapshot.py
+│   ├── nlsdb_12082026.gdb\                   ← auto-created by prepare_snapshot.py
+│   ├── Case_20261206.parquet                 ← auto-created, uploaded to GCS (also CaseLands_)
+│   ├── build_logs\                           ← one log per prepare / load / verify run
+│   ├── verify_20261206.md                    ← comparison with the previous snapshot
+│   └── Build_Report_20261206.md              ← the build agent's report
+└── November_2026\                            ← prior month (folders up to November 2026 also hold
+                                                 copies of the scripts; those are snapshots in time)
 ```
 
 ⚠️ **Month folders must never be created inside the repo working tree.** They hold multi-GB
@@ -1138,19 +1140,16 @@ types as a second layer of defence, but the folder location is the first.
 
 ---
 
-## Future Iteration Ideas (Not Yet Implemented)
+## Future Iteration Ideas
 
-These are candidates for the next version of the workflow:
+Still open:
 
-- **Row-count validation:** After each `bq load`, query `SELECT COUNT(*) FROM <table>` and
-  compare against expected row counts to confirm the load was complete. This could also surface
-  cases where `--max_bad_records` silently dropped more rows than expected.
-- **Single entry point:** A thin wrapper script (PS1 or batch) that calls
-  `prepare_snapshot.py` and then the OneStop PS1 in sequence, so the whole pipeline is one
-  double-click.
-- **Idempotency check:** Before loading, check whether `blm_seta_dqimp.blm_case_<DATE>`
-  already exists in BQ and prompt before overwriting.
-- **MC wildcard no-match handling:** If a table has no MC records for any state (all MC `.load`
-  files are empty), the `bq load --append_table` call for that table will fail to find files
-  matching the wildcard. Currently this is caught as a WARNING and skipped. Could add an explicit
-  GCS check before the append call to produce a cleaner log message.
+- **Row counts against the delivered files:** `verify_snapshot.py` compares each table with the
+  previous snapshot, not with what BLM delivered. Counting the rows of each table's `.load` files
+  (Full + MC) and the Parquet files, and comparing them with the loaded tables, would prove each load
+  complete. `--max_bad_records=0` already makes a load fail rather than drop rows, so this is a second
+  check. Done by hand for 20261206: every table matched.
+
+Done (November 2026): a single entry point (`run_build.ps1`, the VS Code tasks and the build agent);
+the already-loaded check (`fetch_delivery.py` stops with exit 5, and a rebuild needs `-AllowRebuild`);
+and the MC no-match handling (`SKIP` lines; see Known Issues).

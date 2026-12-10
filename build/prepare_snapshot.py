@@ -33,8 +33,8 @@ MANUAL OVERRIDE (if inputs are already unzipped or have non-standard names):
     --gdb      "nlsdb_06082026.gdb"   `
     --date     20260607
 
-After this completes, run:
-  .\\BLM_DQIMP_OneStop_param_v4.ps1 -Date <YYYYMMDD>
+After this completes, run the load script that sits beside this one (it prints the full path):
+  & "<repo>\\build\\BLM_DQIMP_OneStop_param_v4.ps1" -Date <YYYYMMDD>
 
 Expected zip file naming conventions (as received from BLM):
   MLRS Full : YYYY-MM-DD_MLRS_Full.zip  e.g. 2026-06-07_MLRS_Full.zip
@@ -795,7 +795,8 @@ def main():
     print(f'All files are in: {gcs_prefix}/')
     print()
     print(f'Next step — run the BigQuery load:')
-    print(f'  .\\BLM_DQIMP_OneStop_param_v4.ps1 -Date {date}')
+    load_ps1 = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'BLM_DQIMP_OneStop_param_v4.ps1')
+    print(f'  & "{load_ps1}" -Date {date}')
     print(f'{"="*60}')
 
 
