@@ -522,7 +522,11 @@ merges, stashes and staging; `gh pr checkout`, `gh repo clone` and gh downloads 
 access.
 
 The guard matches words anywhere in a command, so a harmless command that only mentions a blocked one (for
-example `echo gsutil rm`) is also refused. If the guard hits an error while checking a call, it asks rather
+example `echo gsutil rm`) is also refused. The one place it reads quotes is the quoted SQL of a `bq query`:
+there `<` and `>` are comparisons, not file redirects, so `WHERE d < DATE '2026-11-01'` or
+`HAVING COUNT(*) > 50000` does not make it ask. It still asks when that quoted SQL contains `$( )` (or
+backticks under Bash), which the shell would run, and when the SQL is in a here-string or heredoc, whose
+quoting it does not read. If the guard hits an error while checking a call, it asks rather
 than letting the call through; if it can't run at all, Claude Code blocks the call. Every call it sees is logged with its decision in `<data_root>\_build_logs\agent_audit_<yyyyMMdd>.log`.
 To test it, pipe a payload in, from `build\`:
 `'{"tool_name":"PowerShell","tool_input":{"command":"bq rm -f d.t"},"cwd":"."}' | pwsh -NoProfile -File .claude/hooks/build_guard.ps1`.
