@@ -161,7 +161,7 @@ in §5, and the merge notebook's file list). Not yet applied.
 
 ```bash
 conda activate dev
-cd E:\Xentity\BLM\NLSDB_Public_Extract\Extracts\Extract_<MMDDYYYY>
+cd D:\Xentity\BLM\NLSDB_Public_Extract\Extracts\Extract_<MMDDYYYY>
 python extract_feature_service.py
 ```
 
@@ -611,6 +611,6 @@ repo's `schemas/mlrs_export_schemas/` (§9 and `README_build.md`).
 |---|---|
 | Standard monthly process | `README_build.md` (repo `build/`) |
 | Full audit, endpoint inventory, deficit math | KB `MLRS_Database_Quality_Checks.md` §6.3 |
-| Original author's README (superseded by this file) | `E:\Xentity\BLM\NLSDB_Public_Extract\README.md` |
+| Original author's README (superseded by this file) | `D:\Xentity\BLM\NLSDB_Public_Extract\README.md` |
 | Manager's field-by-field comparison | `NLSDB Schema Differences\NLSDB Extract comparison.xlsx` |
 | Endpoint layer count report | `NLSDB Schema Differences\NLSDB Layer Counts using Public APIs.docx` |
