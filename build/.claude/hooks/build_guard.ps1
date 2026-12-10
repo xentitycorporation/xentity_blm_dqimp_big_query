@@ -99,10 +99,8 @@ try {
         return ($pathN -eq $rootN -or $pathN.StartsWith($rootN + '/'))
     }
 
-    if ($tool -in @('Bash', 'PowerShell')) {
-        $cmd = [string]$in.tool_input.command
-        $subject = $cmd
-        $n = Norm $cmd
+    function Prep([string]$c) {
+        $n = Norm $c
         # A tool named with a path or an extension (git.exe, gsutil.cmd, c:/x/bq.cmd,
         # & 'c:/program files/git/cmd/git.exe') is reduced to its bare name, so every check
         # below sees it the same as plain "git", "gsutil" or "bq".
@@ -112,11 +110,65 @@ try {
         $n = [regex]::Replace($n, '(^|[\s;&|(])[^\s''";&|()]*/(' + $tools + ')' + $ext + '?(?=[\s;&|)]|$)', '$1$2')
         $n = [regex]::Replace($n, '(^|[\s;&|(])(' + $tools + ')' + $ext + '(?=[\s;&|)]|$)', '$1$2')
         # drop output-to-null redirects so "2>$null" is not read as a file write
-        $ns = $n -replace '\d?>\s*&\s*\d', ' ' -replace '\d?>\s*(\$null|/dev/null|nul)\b', ' '
+        return ($n -replace '\d?>\s*&\s*\d', ' ' -replace '\d?>\s*(\$null|/dev/null|nul)\b', ' ')
+    }
+
+    function Hide-SqlComparisons([string]$c, [string]$shell) {
+        # In the quoted SQL of a "bq query" command, < and > are comparisons (WHERE d < DATE ...,
+        # HAVING COUNT(*) > 50000), not redirects: the shell passes the quoted text to bq as it is.
+        # This returns the command with those < and > blanked out, so the file-write and
+        # SQL-from-file checks below do not mistake them for redirects. Only these two checks use
+        # it; every other check (the SQL statement check included) still reads the whole command.
+        # A quoted string is left as it is when the shell would run code inside it: $( ) in
+        # double quotes, and backticks in double quotes under Bash. Whenever the quoting is not
+        # plain enough to read for certain (a here-string or heredoc, an unclosed quote, Bash
+        # $'...', curly quotes), nothing is blanked, so the guard asks as it did before.
+        if ($shell -eq 'PowerShell') {
+            if ($c -match '@[''"]|[\u2018-\u201E]') { return $c }
+            $tokRx = '''(?:[^'']|'''')*''|"(?:[^"`]|`[\s\S]|"")*"|`[\s\S]|[^''"`]+|[\s\S]'
+        }
+        else {
+            if ($c -match '<<|\$''') { return $c }
+            $tokRx = '''[^'']*''|"(?:[^"\\]|\\[\s\S])*"|\\[\s\S]|[^''"\\]+|[\s\S]'
+        }
+        $bqWord = '^(?:.*[/\\])?bq(?:\.cmd|\.exe|\.bat)?$'
+        $out = [System.Text.StringBuilder]::new()
+        $state = 0   # 0 = not in a bq command, 1 = after "bq", 2 = after "bq ... query"
+        foreach ($t in [regex]::Matches($c, $tokRx)) {
+            $v = $t.Value
+            if ($v -eq '''' -or $v -eq '"') { return $c }   # a quote that is never closed
+            if ($v.Length -ge 2 -and ($v[0] -eq [char]39 -or $v[0] -eq [char]34)) {
+                $inner = $v.Substring(1, $v.Length - 2)
+                $runsCode = $v[0] -eq [char]34 -and ($inner -match '\$\(' -or ($shell -ne 'PowerShell' -and $inner.Contains('`')))
+                if ($state -eq 0 -and $inner -match $bqWord) { $state = 1 }
+                elseif ($state -eq 2 -and -not $runsCode) { $v = $v -replace '[<>]', ' ' }
+            }
+            else {
+                # unquoted text: a command separator ends the bq command
+                foreach ($piece in [regex]::Split($v, '([;&|(){}\r\n])')) {
+                    if ($piece -match '^[;&|(){}\r\n]$') { $state = 0; continue }
+                    foreach ($w in ($piece -split '\s+')) {
+                        if (-not $w) { continue }
+                        if ($state -eq 0 -and $w -match $bqWord) { $state = 1 }
+                        elseif ($state -eq 1 -and $w -eq 'query') { $state = 2 }
+                    }
+                }
+            }
+            [void]$out.Append($v)
+        }
+        return $out.ToString()
+    }
+
+    if ($tool -in @('Bash', 'PowerShell')) {
+        $cmd = [string]$in.tool_input.command
+        $subject = $cmd
+        $ns = Prep $cmd
+        $cmdQ = Hide-SqlComparisons $cmd $tool
+        $nsQ = Prep $cmdQ
 
         $writeRx = '\b(remove-item|move-item|rename-item|copy-item|set-content|add-content|out-file|new-item|clear-content|clear-item|tee-object|expand-archive|compress-archive|robocopy|xcopy)\b|(^|[\s;&|(])(rm|rmdir|rd|del|erase|mv|move|ren|rename|cp|copy|touch|mkdir|md|tee|unzip|tar)\s|shutil\.|os\.(remove|unlink|rename|replace|rmdir|makedirs|mkdir)|\.(unlink|rmdir|write_text|write_bytes)\(|\bopen\([^)]*[''"][wax]b?\+?[''"]|>'
         $delRx = '\b(remove-item|move-item|rename-item|clear-content|clear-item)\b|(^|[\s;&|(])(rm|rmdir|rd|del|erase|mv|move|ren|rename)\s|robocopy[^\n]*\s/(mir|purge|mov|move)\b|shutil\.(rmtree|move)|os\.(remove|unlink|rename|replace|rmdir)|\.(unlink|rmdir)\('
-        $writes = $ns -match $writeRx
+        $writes = $nsQ -match $writeRx   # $nsQ: < and > in a bq query's quoted SQL are not redirects
         $deletes = $ns -match $delRx
 
         # ---------- 4/9: BigQuery ----------
@@ -136,7 +188,8 @@ try {
                 '^query$' {
                     $sql = $ns   # the whole command, so a second statement after ';' is checked too
                     # SQL read from a file: "< file.sql", "$(Get-Content file)", "$(cat file)"
-                    foreach ($f in [regex]::Matches($cmd, '(?:<\s*|get-content\s+(?:-raw\s+)?|\bcat\s+|\bgc\s+)["'']?([^"''\s|;&)]+)', 'IgnoreCase')) {
+                    # ($cmdQ: a < inside the quoted SQL is a comparison, not a file)
+                    foreach ($f in [regex]::Matches($cmdQ,'(?:<\s*|get-content\s+(?:-raw\s+)?|\bcat\s+|\bgc\s+)["'']?([^"''\s|;&)]+)', 'IgnoreCase')) {
                         $p = $f.Groups[1].Value
                         if (-not [System.IO.Path]::IsPathRooted($p)) { $p = Join-Path $cwd $p }
                         if (Test-Path $p -PathType Leaf) { $sql += "`n" + (Get-Content -Raw $p).ToLowerInvariant() }
