@@ -14,9 +14,9 @@ The NLSDB is the geospatial database that contains all of the geospatial represe
 ## MLRS Extract Schemas 
 These json files were created from the excel sheet that is distributed by the BLM with each monthly extract.
 
-**Expected change:** BLM announced that `CASE_LAND` gains `IS_INACTIVE` (1 = Inactive, 0 = Active) as its last
-column from the 11/15/2026 extract. `case_land_schema.json` still has 40 columns. Add
-`{"name": "IS_INACTIVE", "type": "STRING"}` at the end once the delivery confirms it (see
+**Layout change:** `CASE_LAND` gained `IS_INACTIVE` (1 = Inactive, 0 = Active) as its last column, first
+received in the 12/06/2026 delivery (snapshot 20261206). `case_land_schema.json` now has 41 columns, ending
+with `{"name": "IS_INACTIVE", "type": "STRING"}`. `case_land_<date>` tables before 20261206 have 40 (see
 `build/README_build.md`, "Layout Change Log").
 
 ## NLSDB Schemas 
@@ -32,9 +32,10 @@ month's Parquet files differ from them, and `BLM_DQIMP_OneStop_param_v4.ps1` bui
 update these files** — the build tells you when (see `build/README_build.md`, "When the script
 stops: a layout change").
 
-`CreatedBy` and `ModifiedBy` in `nlsdb_case_land.json` are listed only because BLM still delivers them.
-BLM confirmed on 2026-11-18 that they were added in error (they hold Salesforce user names). Remove
-them from the file when a delivery no longer has them, and do not use them in DQ work.
+CaseLands had `CreatedBy` and `ModifiedBy` in snapshots 20261025 and 20261101. BLM confirmed on
+2026-11-18 that they were added in error (they hold Salesforce user names), and the 12/08/2026 delivery no
+longer has them, so they were removed from `nlsdb_case_land.json` (33 columns). They remain in
+those two snapshots' tables; do not use them in DQ work.
 
 ## Lookup Tables
 `lookup_tables/` holds reference tables that Xentity maintains and loads into BigQuery. These are
